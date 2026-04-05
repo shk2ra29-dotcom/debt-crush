@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<title>Re:Start Life — DEBT CRUSHER</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#0A0A0F; font-family:'Courier New',monospace; }
+  @keyframes pop{0%{opacity:0;transform:scale(0.7)}30%{opacity:1;transform:scale(1.05)}70%{opacity:1}100%{opacity:0;transform:scale(1)}}
+  input::placeholder{color:#4B5563}
+  input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none}
+</style>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/htm@3/dist/htm.umd.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script>
+"use strict";
+var h = React.createElement;
+var html = htm.bind(function(type, props) {
+  var args = [type || React.Fragment, props];
+  for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);
+  return h.apply(null, args);
+});
+var useState = React.useState, useEffect = React.useEffect, useRef = React.useRef;
+
+window.storage = {
+  get: function(key) { var v = localStorage.getItem(key); return Promise.resolve(v ? { value: v } : null); },
+  set: function(key, value) { localStorage.setItem(key, value); return Promise.resolve(); }
+};
+
+var STORAGE_KEY = "debt_dashboard_v2";
+var TODAY_MONTH = "2026/4";
+var LOANS = [
+  { id: "rakuten", label: "楽天リボ", color: "#A78BFA", rate: 0.15 },
+  { id: "smbc", label: "三井住友CL", color: "#00D4AA", rate: 0.12 },
+  { id: "other", label: "その他", color: "#6B7280", rate: 0.18 },
+];
+var SIM = [
+  {m:"2024/4",d:5934363},{m:"2024/5",d:5679943},{m:"2024/6",d:4991707},
+  {m:"2024/7",d:4938147},{m:"2024/8",d:5030999},{m:"2024/9",d:4997295},
+  {m:"2024/10",d:4963455},{m:"2024/11",d:4909346},{m:"2024/12",d:4958569},
+  {m:"2025/1",d:4902265},{m:"2025/2",d:4805823},{m:"2025/3",d:4677243},
+  {m:"2025/4",d:5575360},{m:"2025/5",d:5392422},{m:"2025/6",d:5514665},
+  {m:"2025/7",d:5739499},{m:"2025/8",d:5418083},{m:"2025/9",d:5263081},
+  {m:"2025/10",d:5244598},{m:"2025/11",d:5146590},{m:"2025/12",d:5096013},
+  {m:"2026/1",d:5331897},{m:"2026/2",d:5280917},{m:"2026/3",d:5361395},
+  {m:"2026/4",d:5321811},{m:"2026/5",d:5282627},{m:"2026/6",d:5243302},
+  {m:"2026/7",d:5203840},{m:"2026/8",d:5164239},{m:"2026/9",d:4379498},
+  {m:"2026/10",d:4357271},{m:"2026/11",d:4332249},{m:"2026/12",d:4307085},
+  {m:"2027/1",d:3331779},{m:"2027/2",d:3306330},{m:"2027/3",d:3275321},
+  {m:"2027/4",d:2762836},{m:"2027/5",d:2731328},{m:"2027/6",d:2697076},
+  {m:"2027/7",d:2662645},{m:"2027/8",d:2178018},{m:"2027/9",d:2143195},
+  {m:"2027/10",d:2105610},{m:"2027/11",d:2067826},{m:"2027/12",d:1579828},
+  {m:"2028/1",d:1541615},{m:"2028/2",d:1500620},{m:"2028/3",d:1459407},
+  {m:"2028/4",d:967960},{m:"2028/5",d:926279},{m:"2028/6",d:881796},
+  {m:"2028/7",d:837076},{m:"2028/8",d:342102},{m:"2028/9",d:296874},
+  {m:"2028/10",d:248824},{m:"2028/11",d:200516},{m:"2028/12",d:151934},
+  {m:"2029/1",d:103077},{m:"2029/2",d:53943},{m:"2029/3",d:4531},
+  {m:"2029/4",d:0},
+];
+var todayIdx = SIM.findIndex(function(s){return s.m===TODAY_MONTH;});
+
+// ── Canvas chart component ──
+function CanvasChart(props) {
+  var canvasRef = useRef(null);
+  useEffect(function() {
+    var c = canvasRef.current; if (!c) return;
+    var ctx = c.getContext("2d");
+    var dpr = window.devicePixelRatio || 1;
+    var w = c.parentElement.clientWidth;
+    var ch = props.height || 160;
+    c.width = w * dpr; c.height = ch * dpr;
+    c.style.width = w + "px"; c.style.height = ch + "px";
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, ch);
+    if (props.draw) props.draw(ctx, w, ch);
+  });
+  return html`<canvas ref=${canvasRef} style=${{width:"100%"}}/>`;
+}
+
+function drawBarChart(ctx, w, h, data, keys, colors, labelKey) {
+  if (!data.length) return;
+  var maxVal = 0;
+  data.forEach(function(d) { keys.forEach(function(k) { if ((d[k]||0) > maxVal) maxVal = d[k]; }); });
+  if (maxVal === 0) maxVal = 1;
+  var pad = {t:10,b:24,l:8,r:8};
+  var cw = w-pad.l-pad.r, ch = h-pad.t-pad.b;
+  var barGroupW = cw / data.length;
+  var barW = Math.max(4, (barGroupW - 6) / keys.length);
+  data.forEach(function(d, i) {
+    keys.forEach(function(k, ki) {
+      var v = d[k] || 0;
+      var bh = (v / maxVal) * ch;
+      var x = pad.l + i * barGroupW + ki * (barW + 2) + (barGroupW - keys.length * (barW + 2)) / 2;
+      var y = pad.t + ch - bh;
+      ctx.fillStyle = colors[ki];
+      ctx.beginPath();
+      ctx.roundRect(x, y, barW, bh, [3, 3, 0, 0]);
+      ctx.fill();
+    });
+    ctx.fillStyle = "#6B7280";
+    ctx.font = "9px 'Courier New'";
+    ctx.textAlign = "center";
+    ctx.fillText(d[labelKey] || "", pad.l + i * barGroupW + barGroupW / 2, h - 6);
+  });
+}
+
+function drawLineChart(ctx, w, h, data, lines) {
+  if (!data.length) return;
+  var pad = {t:16,b:28,l:42,r:12};
+  var cw = w-pad.l-pad.r, ch = h-pad.t-pad.b;
+  var allVals = [];
+  lines.forEach(function(line) { data.forEach(function(d) { if (d[line.key] !== undefined) allVals.push(d[line.key]); }); });
+  var maxVal = Math.max.apply(null, allVals) || 1;
+  var minVal = 0;
+  // grid
+  ctx.strokeStyle = "#1F2937"; ctx.lineWidth = 0.5;
+  for (var g = 0; g <= 4; g++) {
+    var gy = pad.t + (ch / 4) * g;
+    ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(w - pad.r, gy); ctx.stroke();
+    ctx.fillStyle = "#6B7280"; ctx.font = "9px 'Courier New'"; ctx.textAlign = "right";
+    var gv = maxVal - (maxVal / 4) * g;
+    ctx.fillText(gv >= 10000000 ? (gv/10000000).toFixed(1)+"億" : Math.round(gv/10000)+"万", pad.l - 4, gy + 3);
+  }
+  // lines
+  lines.forEach(function(line) {
+    ctx.strokeStyle = line.color; ctx.lineWidth = line.width || 2;
+    if (line.dash) ctx.setLineDash(line.dash); else ctx.setLineDash([]);
+    ctx.beginPath();
+    var started = false;
+    data.forEach(function(d, i) {
+      if (d[line.key] === undefined) { started = false; return; }
+      var x = pad.l + (i / (data.length - 1)) * cw;
+      var y = pad.t + (1 - d[line.key] / maxVal) * ch;
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // fill
+    if (line.fill) {
+      ctx.globalAlpha = 0.15;
+      ctx.lineTo(pad.l + ((data.length - 1) / (data.length - 1)) * cw, pad.t + ch);
+      var firstIdx = data.findIndex(function(d) { return d[line.key] !== undefined; });
+      ctx.lineTo(pad.l + (firstIdx / (data.length - 1)) * cw, pad.t + ch);
+      ctx.closePath();
+      ctx.fillStyle = line.color;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  });
+  // x labels
+  ctx.fillStyle = "#6B7280"; ctx.font = "9px 'Courier New'"; ctx.textAlign = "center";
+  var showEvery = Math.max(1, Math.floor(data.length / 6));
+  data.forEach(function(d, i) {
+    if (i % showEvery === 0 || i === data.length - 1) {
+      ctx.fillText(d.m || d.label || "", pad.l + (i / (data.length - 1)) * cw, h - 6);
+    }
+  });
+  // reference lines
+  if (lines[0] && lines[0].refs) {
+    lines[0].refs.forEach(function(ref) {
+      var ri = data.findIndex(function(d) { return d.m === ref.x; });
+      if (ri < 0) return;
+      var rx = pad.l + (ri / (data.length - 1)) * cw;
+      ctx.strokeStyle = ref.color; ctx.lineWidth = 1; ctx.setLineDash([4,4]);
+      ctx.beginPath(); ctx.moveTo(rx, pad.t); ctx.lineTo(rx, pad.t + ch); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = ref.color; ctx.font = "bold 9px 'Courier New'"; ctx.textAlign = "center";
+      ctx.fillText(ref.label, rx, pad.t - 4);
+    });
+  }
+}
+
+// ── Helpers ──
+function getMonthKey(dateStr) { var d = new Date(dateStr); return d.getFullYear()+"/"+(d.getMonth()+1); }
+function getWeekLabel(date) { var d = new Date(date); return (d.getMonth()+1)+"/"+d.getDate(); }
+function getTodayKey() { var d = new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+
+function getLast8Weeks(entries) {
+  var weeks = {};
+  entries.forEach(function(e) {
+    var d = new Date(e.date); d.setDate(d.getDate()-d.getDay()+1);
+    var key = d.toISOString().slice(0,10);
+    if (!weeks[key]) weeks[key] = { week: getWeekLabel(d), repay:0, invest:0 };
+    if (e.type==="repay") weeks[key].repay += e.amount;
+    if (e.type==="invest") weeks[key].invest += e.amount;
+  });
+  return Object.values(weeks).slice(-8);
+}
+
+function calcActualByMonth(entries, initialTotal) {
+  var repayByMonth = {};
+  entries.filter(function(e){return e.type==="repay";}).forEach(function(e){ var mk=getMonthKey(e.date); repayByMonth[mk]=(repayByMonth[mk]||0)+e.amount; });
+  var result = {}, cumRepay = 0;
+  SIM.forEach(function(s,i){ if(repayByMonth[s.m]) cumRepay+=repayByMonth[s.m]; if(i<=todayIdx) result[s.m]=Math.max(0,initialTotal-cumRepay); });
+  return result;
+}
+
+function getLast7Days(stepLog) {
+  var days = [];
+  for (var i = 6; i >= 0; i--) {
+    var d = new Date(); d.setDate(d.getDate()-i);
+    var key = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+    var label = (d.getMonth()+1)+"/"+d.getDate();
+    var entry = stepLog.find(function(s){return s.date===key;});
+    days.push({ label:label, steps: entry?entry.steps:0, yen: entry?entry.yen:0 });
+  }
+  return days;
+}
+
+// ── Styles ──
+var cardStyle = { background:"#13131A", border:"1px solid #1F2937", borderRadius:14, padding:"16px" };
+function inputStyle(pl) { return { width:"100%",background:"#0A0A0F",border:"1px solid #1F2937",borderRadius:10,padding:"12px 14px 12px "+pl,color:"#fff",fontSize:16,fontWeight:700,fontFamily:"inherit",boxSizing:"border-box",outline:"none" }; }
+function btnStyle(c1,c2) { return { width:"100%",padding:"13px 0",borderRadius:10,border:"none",background:"linear-gradient(135deg,"+c1+","+c2+")",color:"#fff",fontFamily:"inherit",fontWeight:900,fontSize:15,cursor:"pointer" }; }
+
+// ══════════════════════════════════════════
+// MAIN APP
+// ══════════════════════════════════════════
+function RestartLife() {
+  var s = useState; // shorter
+  var _tab=s("overview"), tab=_tab[0], setTab=_tab[1];
+  var _entries=s([]), entries=_entries[0], setEntries=_entries[1];
+  var _balances=s({rakuten:"",smbc:"",other:""}), balances=_balances[0], setBalances=_balances[1];
+  var _setupDone=s(false), setupDone=_setupDone[0], setSetupDone=_setupDone[1];
+  var _loading=s(true), loading=_loading[0], setLoading=_loading[1];
+  var _amount=s(""), amount=_amount[0], setAmount=_amount[1];
+  var _memo=s(""), memo=_memo[0], setMemo=_memo[1];
+  var _type=s("repay"), type=_type[0], setType=_type[1];
+  var _loanId=s("rakuten"), loanId=_loanId[0], setLoanId=_loanId[1];
+  var _flash=s(null), flash=_flash[0], setFlash=_flash[1];
+  var _stepLog=s([]), stepLog=_stepLog[0], setStepLog=_stepLog[1];
+  var _stepRate=s(10), stepRate=_stepRate[0], setStepRate=_stepRate[1];
+  var _todaySteps=s(""), todaySteps=_todaySteps[0], setTodaySteps=_todaySteps[1];
+  var _convertTarget=s("repay"), convertTarget=_convertTarget[0], setConvertTarget=_convertTarget[1];
+  var _convertLoan=s("rakuten"), convertLoan=_convertLoan[0], setConvertLoan=_convertLoan[1];
+  var _activeChart=s("debt"), activeChart=_activeChart[0], setActiveChart=_activeChart[1];
+  var _editingId=s(null), editingId=_editingId[0], setEditingId=_editingId[1];
+  var _editAmount=s(""), editAmount=_editAmount[0], setEditAmount=_editAmount[1];
+  var _editMemo=s(""), editMemo=_editMemo[0], setEditMemo=_editMemo[1];
+
+  useEffect(function(){
+    window.storage.get(STORAGE_KEY).then(function(res){
+      if (res && res.value) {
+        var data = JSON.parse(res.value);
+        if (data.entries) setEntries(data.entries);
+        if (data.balances) { setBalances(data.balances); setSetupDone(true); }
+        if (data.stepLog) setStepLog(data.stepLog);
+        if (data.stepRate) setStepRate(data.stepRate);
+      }
+      setLoading(false);
+    }).catch(function(){ setLoading(false); });
+  },[]);
+
+  // Auto-save
+  useEffect(function(){
+    if (loading) return;
+    window.storage.set(STORAGE_KEY, JSON.stringify({ entries:entries, balances:balances, stepLog:stepLog, stepRate:stepRate }));
+  },[entries, balances, stepLog, stepRate, loading]);
+
+  function addEntry() {
+    var n = parseInt(amount); if (!n || n <= 0) return;
+    var entry = { id: Date.now(), date: new Date().toISOString(), amount: n, memo: memo || (type==="repay"?"返済":"積立"), type:type, loanId:loanId };
+    setEntries(function(prev){ return [entry].concat(prev); });
+    setFlash({type:type, amount:n}); setTimeout(function(){setFlash(null);}, 1500);
+    setAmount(""); setMemo("");
+  }
+
+  function recordSteps() {
+    var sv = parseInt(todaySteps); if (!sv || sv <= 0) return;
+    var key = getTodayKey(); var yen = Math.floor(sv / stepRate);
+    setStepLog(function(prev) {
+      var existing = prev.findIndex(function(e){return e.date===key;});
+      if (existing >= 0) { var next = prev.slice(); next[existing] = Object.assign({}, next[existing], {steps:sv, yen:yen}); return next; }
+      return prev.concat([{ date:key, steps:sv, yen:yen, converted:false }]);
+    });
+    setTodaySteps(""); setFlash({type:"steps", amount:sv}); setTimeout(function(){setFlash(null);}, 1500);
+  }
+
+  function convertSteps() {
+    var key = getTodayKey();
+    var todayEntry = stepLog.find(function(e){return e.date===key;});
+    if (!todayEntry || todayEntry.converted || todayEntry.yen <= 0) return;
+    var entry = { id: Date.now(), date: new Date().toISOString(), amount: todayEntry.yen, memo: todayEntry.steps.toLocaleString()+"歩分", type: convertTarget, loanId: convertLoan };
+    setEntries(function(prev){ return [entry].concat(prev); });
+    setStepLog(function(prev){ return prev.map(function(e){ return e.date===key ? Object.assign({},e,{converted:true}) : e; }); });
+    setFlash({type: convertTarget, amount: todayEntry.yen}); setTimeout(function(){setFlash(null);}, 1500);
+  }
+
+  function deleteEntry(id) { setEntries(function(prev){ return prev.filter(function(e){return e.id!==id;}); }); }
+  function editEntry(id, updates) { setEntries(function(prev){ return prev.map(function(e){ return e.id===id ? Object.assign({},e,updates) : e; }); }); }
+  function startEdit(e) { setEditingId(e.id); setEditAmount(String(e.amount)); setEditMemo(e.memo); }
+  function saveEdit() { var n = parseInt(editAmount); if (!n||n<=0) return; editEntry(editingId,{amount:n,memo:editMemo}); setEditingId(null); }
+
+  var totalDebt = Object.values(balances).reduce(function(s,v){return s+(parseInt(v)||0);},0);
+  var totalRepaid = entries.filter(function(e){return e.type==="repay";}).reduce(function(s,e){return s+e.amount;},0);
+  var totalInvest = entries.filter(function(e){return e.type==="invest";}).reduce(function(s,e){return s+e.amount;},0);
+  var currentDebt = Math.max(0, totalDebt - totalRepaid);
+  var progress = totalDebt > 0 ? Math.min(100, (totalRepaid/totalDebt)*100) : 0;
+  var initialTotal = totalDebt || 5934363;
+  var actualNow = Math.max(0, initialTotal - totalRepaid);
+  var simNow = SIM[todayIdx] ? SIM[todayIdx].d : 5321811;
+  var diff = actualNow - simNow;
+  var actualMap = calcActualByMonth(entries, initialTotal);
+  var weekData = getLast8Weeks(entries);
+  var last7 = getLast7Days(stepLog);
+  var totalSteps = stepLog.reduce(function(s,e){return s+e.steps;},0);
+  var totalStepYen = stepLog.reduce(function(s,e){return s+e.yen;},0);
+  var todayRecord = stepLog.find(function(e){return e.date===getTodayKey();});
+  var debtChartData = SIM.map(function(s){ return {m:s.m, sim:s.d, actual:actualMap[s.m]}; });
+
+  if (loading) return html`<div style=${{color:"#fff",textAlign:"center",paddingTop:80,background:"#0A0A0F",minHeight:"100vh"}}>Loading...</div>`;
+
+  // ── SETUP ──
+  if (!setupDone) return html`
+    <div style=${{minHeight:"100vh",background:"#0A0A0F",color:"#E5E7EB",padding:"32px 20px",fontFamily:"'Courier New',monospace",maxWidth:480,margin:"0 auto"}}>
+      <div style=${{textAlign:"center",marginBottom:32}}>
+        <div style=${{fontSize:11,letterSpacing:"0.3em",color:"#6B7280",marginBottom:6}}>SETUP</div>
+        <div style=${{fontSize:24,fontWeight:900,background:"linear-gradient(135deg,#FF6B35,#00D4AA)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"}}>現在の借金を入力</div>
+        <div style=${{fontSize:12,color:"#6B7280",marginTop:8}}>わかるものだけでOK</div>
+      </div>
+      ${LOANS.map(function(loan){ return html`
+        <div key=${loan.id} style=${{marginBottom:12}}>
+          <div style=${{fontSize:11,color:loan.color,letterSpacing:"0.1em",marginBottom:6}}>${loan.label}（年利${(loan.rate*100).toFixed(0)}%）</div>
+          <div style=${{position:"relative"}}>
+            <span style=${{position:"absolute",left:14,top:"50%",transform:"translateY(-50%)",color:"#6B7280",fontWeight:700}}>¥</span>
+            <input type="number" value=${balances[loan.id]} onChange=${function(e){setBalances(function(b){var n=Object.assign({},b);n[loan.id]=e.target.value;return n;});}} placeholder="残高" style=${inputStyle("28px")} />
+          </div>
+        </div>`;
+      })}
+      <button onClick=${function(){setSetupDone(true);}} style=${btnStyle("#FF6B35","#FF6B3580")}>スタート →</button>
+    </div>`;
+
+  // ── MAIN ──
+  var tabs = [{id:"overview",label:"概要"},{id:"vision",label:"ビジョン"},{id:"record",label:"記録"},{id:"steps",label:"歩数"}];
+
+  return html`
+    <div style=${{minHeight:"100vh",background:"#0A0A0F",color:"#E5E7EB",fontFamily:"'Courier New',monospace",maxWidth:520,margin:"0 auto",paddingBottom:80}}>
+      <div style=${{padding:"20px 20px 0",textAlign:"center"}}>
+        <div style=${{fontSize:10,letterSpacing:"0.3em",color:"#6B7280"}}>Re:Start Life</div>
+        <div style=${{fontSize:22,fontWeight:900,background:"linear-gradient(135deg,#FF6B35,#00D4AA)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"}}>DEBT CRUSHER</div>
+      </div>
+
+      ${flash && html`
+        <div style=${{position:"fixed",top:0,left:0,right:0,bottom:0,display:"flex",alignItems:"center",justifyContent:"center",pointerEvents:"none",zIndex:100}}>
+          <div style=${{background:flash.type==="steps"?"rgba(59,130,246,0.2)":flash.type==="repay"?"rgba(255,107,53,0.2)":"rgba(0,212,170,0.2)",border:"2px solid "+(flash.type==="steps"?"#3B82F6":flash.type==="repay"?"#FF6B35":"#00D4AA"),borderRadius:16,padding:"20px 40px",textAlign:"center",animation:"pop 1.5s ease forwards"}}>
+            <div style=${{fontSize:32}}>${flash.type==="steps"?"\u{1F6B6}":flash.type==="repay"?"\u{1F4B3}":"\u{1F4C8}"}</div>
+            <div style=${{fontSize:22,fontWeight:900,color:flash.type==="steps"?"#3B82F6":flash.type==="repay"?"#FF6B35":"#00D4AA"}}>${flash.type==="steps"?flash.amount.toLocaleString()+"歩":"+¥"+flash.amount.toLocaleString()}</div>
+          </div>
+        </div>`}
+
+      <div style=${{display:"flex",padding:"14px 16px 0",gap:4}}>
+        ${tabs.map(function(t){return html`<button key=${t.id} onClick=${function(){setTab(t.id);}} style=${{flex:1,padding:"8px 0",borderRadius:8,border:"none",background:tab===t.id?"#1F2937":"transparent",color:tab===t.id?"#fff":"#6B7280",fontFamily:"inherit",fontSize:11,fontWeight:700,cursor:"pointer",borderBottom:tab===t.id?"2px solid #FF6B35":"2px solid transparent"}}>${t.label}</button>`;})}
+      </div>
+
+      <div style=${{padding:"14px 16px"}}>
+
+      ${tab==="overview" && html`<div>
+        <div style=${{...cardStyle,textAlign:"center",marginBottom:10}}>
+          <div style=${{fontSize:10,letterSpacing:"0.2em",color:"#6B7280",marginBottom:6}}>残債</div>
+          <div style=${{fontSize:40,fontWeight:900,color:currentDebt===0?"#00D4AA":"#FF6B35",letterSpacing:"-0.03em"}}>¥${currentDebt.toLocaleString()}</div>
+          <div style=${{marginTop:12,background:"#0A0A0F",borderRadius:99,height:10,overflow:"hidden"}}>
+            <div style=${{height:"100%",width:progress+"%",background:"linear-gradient(90deg,#FF6B35,#FFD700)",borderRadius:99,transition:"width 0.6s ease"}}/>
+          </div>
+          <div style=${{display:"flex",justifyContent:"space-between",marginTop:6,fontSize:10,color:"#6B7280"}}>
+            <span>完済まで ¥${currentDebt.toLocaleString()}</span><span>${progress.toFixed(1)}%</span>
+          </div>
+        </div>
+
+        <div style=${{...cardStyle,marginBottom:10,padding:"10px 14px"}}>
+          <div style=${{fontSize:11,color:diff<=0?"#00D4AA":"#FF6B35",fontWeight:700}}>
+            ${diff<=0?"▼ シミュより ¥"+Math.abs(diff).toLocaleString()+" 優位":"▲ シミュより ¥"+diff.toLocaleString()+" 遅れ"}
+          </div>
+        </div>
+
+        <div style=${{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:10}}>
+          ${[{label:"総返済額",val:"¥"+totalRepaid.toLocaleString(),color:"#FF6B35"},{label:"総積立額",val:"¥"+totalInvest.toLocaleString(),color:"#00D4AA"},{label:"累計歩数",val:totalSteps.toLocaleString()+"歩",color:"#3B82F6"},{label:"歩数→変換額",val:"¥"+totalStepYen.toLocaleString(),color:"#8B5CF6"}].map(function(s,i){return html`
+            <div key=${i} style=${{...cardStyle,padding:"12px"}}>
+              <div style=${{fontSize:10,color:"#6B7280",letterSpacing:"0.1em",marginBottom:4}}>${s.label}</div>
+              <div style=${{fontSize:18,fontWeight:800,color:s.color}}>${s.val}</div>
+            </div>`;
+          })}
+        </div>
+
+        ${LOANS.map(function(loan){
+          var b=parseInt(balances[loan.id])||0;
+          var repaid=entries.filter(function(e){return e.type==="repay"&&e.loanId===loan.id;}).reduce(function(s,e){return s+e.amount;},0);
+          var remaining=Math.max(0,b-repaid); var pct=b>0?Math.min(100,(repaid/b)*100):0;
+          var isEditing = editingId === "bal_"+loan.id;
+          if (isEditing) return html`<div key=${loan.id} style=${{...cardStyle,padding:"14px",marginBottom:8,borderColor:loan.color}}>
+            <div style=${{fontSize:11,color:loan.color,letterSpacing:"0.1em",marginBottom:6}}>${loan.label} — 借入残高を入力</div>
+            <div style=${{position:"relative",marginBottom:8}}>
+              <span style=${{position:"absolute",left:10,top:"50%",transform:"translateY(-50%)",color:"#6B7280",fontWeight:700}}>¥</span>
+              <input type="number" value=${editAmount} onChange=${function(ev){setEditAmount(ev.target.value);}} onKeyDown=${function(ev){if(ev.key==="Enter"){setBalances(function(prev){var n=Object.assign({},prev);n[loan.id]=editAmount;return n;});setEditingId(null);}}} style=${{...inputStyle("24px"),fontSize:14,padding:"10px 10px 10px 24px"}}/>
+            </div>
+            <div style=${{display:"flex",gap:6}}>
+              <button onClick=${function(){setBalances(function(prev){var n=Object.assign({},prev);n[loan.id]=editAmount;return n;});setEditingId(null);}} style=${{flex:1,padding:"8px 0",borderRadius:8,border:"none",background:loan.color,color:"#fff",fontFamily:"inherit",fontWeight:700,fontSize:12,cursor:"pointer"}}>保存</button>
+              <button onClick=${function(){setEditingId(null);}} style=${{flex:1,padding:"8px 0",borderRadius:8,border:"1px solid #1F2937",background:"transparent",color:"#6B7280",fontFamily:"inherit",fontWeight:700,fontSize:12,cursor:"pointer"}}>キャンセル</button>
+            </div>
+          </div>`;
+          return html`<div key=${loan.id} onClick=${function(){setEditAmount(String(b));setEditingId("bal_"+loan.id);}} style=${{...cardStyle,padding:"14px",marginBottom:8,cursor:"pointer"}}>
+            <div style=${{display:"flex",justifyContent:"space-between",marginBottom:6}}>
+              <div style=${{fontSize:12,color:loan.color,fontWeight:700}}>${loan.label}</div>
+              <div style=${{fontSize:12,color:"#9CA3AF"}}>${b?"年利"+(loan.rate*100).toFixed(0)+"%":"タップして残高入力"}</div>
+            </div>
+            <div style=${{fontSize:20,fontWeight:800,color:b?"#fff":"#4B5563"}}>¥${b?remaining.toLocaleString():"---"}</div>
+            ${b > 0 && html`<div style=${{marginTop:8,background:"#0A0A0F",borderRadius:99,height:6,overflow:"hidden"}}>
+              <div style=${{height:"100%",width:pct+"%",background:loan.color,borderRadius:99}}/>
+            </div>`}
+          </div>`;
+        })}
+
+        ${weekData.length > 0 && html`<div style=${{...cardStyle,padding:"16px",marginTop:10}}>
+          <div style=${{fontSize:10,letterSpacing:"0.2em",color:"#6B7280",marginBottom:14}}>週次 返済 vs 積立</div>
+          <${CanvasChart} height=${160} draw=${function(ctx,w,h){ drawBarChart(ctx,w,h,weekData,["repay","invest"],["#FF6B35","#00D4AA"],"week"); }}/>
+        </div>`}
+      </div>`}
+
+      ${tab==="vision" && html`<div>
+        <div style=${{...cardStyle,padding:"12px 16px",marginBottom:10}}>
+          <div style=${{fontSize:10,color:"#6B7280",letterSpacing:"0.2em",marginBottom:8}}>MILESTONES</div>
+          ${[{date:"2026/9",label:"楽天リボ完済",color:"#A78BFA"},{date:"2029/4",label:"全完済",color:"#FFD700"}].map(function(ms){
+            var idx=SIM.findIndex(function(s){return s.m===ms.date;});
+            return html`<div key=${ms.date} style=${{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
+              <div style=${{fontSize:12,color:ms.color,fontWeight:700}}>${ms.label}</div>
+              <div style=${{fontSize:11,color:"#6B7280"}}>${ms.date}（あと${idx-todayIdx}ヶ月）</div>
+            </div>`;
+          })}
+        </div>
+
+        <div style=${{display:"flex",gap:8,marginBottom:10}}>
+          ${[{id:"debt",label:"借金推移"},{id:"invest",label:"積立推移"}].map(function(t){return html`<button key=${t.id} onClick=${function(){setActiveChart(t.id);}} style=${{flex:1,padding:"8px 0",borderRadius:8,border:"none",background:activeChart===t.id?"#1F2937":"transparent",color:activeChart===t.id?"#fff":"#6B7280",fontFamily:"inherit",fontSize:12,fontWeight:700,cursor:"pointer",borderBottom:activeChart===t.id?"2px solid #FF6B35":"2px solid transparent"}}>${t.label}</button>`;
+          })}
+        </div>
+
+        ${activeChart==="debt" && html`<div style=${{...cardStyle,padding:"16px 8px 8px"}}>
+          <div style=${{fontSize:10,color:"#6B7280",letterSpacing:"0.2em",marginBottom:4,paddingLeft:8}}>残高推移 — シミュ vs 実績</div>
+          <${CanvasChart} height=${220} draw=${function(ctx,w,h){
+            drawLineChart(ctx,w,h,debtChartData,[
+              {key:"sim",color:"#FF6B3580",width:1.5,dash:[4,3]},
+              {key:"actual",color:"#FF6B35",width:2.5,fill:true,refs:[
+                {x:TODAY_MONTH,color:"#FFD700",label:"今日"},
+                {x:"2026/9",color:"#A78BFA",label:"楽天完済"},
+                {x:"2029/4",color:"#00D4AA",label:"全完済"}
+              ]}
+            ]);
+          }}/>
+        </div>`}
+
+        ${activeChart==="invest" && html`<div style=${{...cardStyle,padding:"16px 8px 8px"}}>
+          <div style=${{fontSize:10,color:"#6B7280",letterSpacing:"0.2em",marginBottom:14,paddingLeft:8}}>積立推移（実績）</div>
+          <div style=${{textAlign:"center",color:"#6B7280",fontSize:12,padding:"50px 0"}}>積立を記録するとグラフが表示されます</div>
+        </div>`}
+      </div>`}
+
+      ${tab==="record" && html`<div>
+        <div style=${{...cardStyle,padding:20,marginBottom:14}}>
+          <div style=${{fontSize:10,letterSpacing:"0.2em",color:"#6B7280",marginBottom:14}}>今日の記録</div>
+          <div style=${{display:"flex",gap:8,marginBottom:12}}>
+            ${[{id:"repay",label:"\u{1F4B3} 返済",color:"#FF6B35"},{id:"invest",label:"\u{1F4C8} 積立",color:"#00D4AA"}].map(function(t){return html`<button key=${t.id} onClick=${function(){setType(t.id);}} style=${{flex:1,padding:"10px 0",borderRadius:10,border:"2px solid "+(type===t.id?t.color:"#1F2937"),background:type===t.id?t.color+"20":"transparent",color:type===t.id?t.color:"#6B7280",fontFamily:"inherit",fontWeight:700,fontSize:13,cursor:"pointer"}}>${t.label}</button>`;
+            })}
+          </div>
+          ${type==="repay" && html`<div style=${{display:"flex",gap:6,marginBottom:12,flexWrap:"wrap"}}>
+            ${LOANS.map(function(l){return html`<button key=${l.id} onClick=${function(){setLoanId(l.id);}} style=${{padding:"6px 12px",borderRadius:8,border:"1px solid "+(loanId===l.id?l.color:"#1F2937"),background:loanId===l.id?l.color+"20":"transparent",color:loanId===l.id?l.color:"#6B7280",fontFamily:"inherit",fontSize:11,fontWeight:600,cursor:"pointer"}}>${l.label}</button>`;
+            })}
+          </div>`}
+          <div style=${{position:"relative",marginBottom:10}}>
+            <span style=${{position:"absolute",left:14,top:"50%",transform:"translateY(-50%)",color:"#6B7280",fontWeight:700}}>¥</span>
+            <input type="number" value=${amount} onChange=${function(e){setAmount(e.target.value);}} placeholder="金額" onKeyDown=${function(e){if(e.key==="Enter")addEntry();}} style=${inputStyle("28px")}/>
+          </div>
+          <input type="text" value=${memo} onChange=${function(e){setMemo(e.target.value);}} placeholder="メモ（昼ごはん我慢、コンビニスキップなど）" onKeyDown=${function(e){if(e.key==="Enter")addEntry();}} style=${{...inputStyle("14px"),fontSize:13,marginBottom:12}}/>
+          <button onClick=${addEntry} style=${btnStyle(type==="repay"?"#FF6B35":"#00D4AA",type==="repay"?"#FF6B3580":"#00D4AA80")}>RECORD → +¥${parseInt(amount)||0}</button>
+        </div>
+
+        ${entries.length > 0 && html`<div style=${{...cardStyle,padding:16}}>
+          <div style=${{fontSize:10,letterSpacing:"0.2em",color:"#6B7280",marginBottom:12}}>HISTORY（タップで編集）</div>
+          <div style=${{display:"flex",flexDirection:"column",gap:6}}>
+            ${entries.slice(0,20).map(function(e){
+              var loan = LOANS.find(function(l){return l.id===e.loanId;});
+              var color = e.type==="repay"?"#FF6B35":"#00D4AA";
+              if (editingId===e.id) return html`
+                <div key=${e.id} style=${{padding:"10px 12px",background:"#1F293740",borderRadius:8,borderLeft:"3px solid #FFD700"}}>
+                  <div style=${{position:"relative",marginBottom:6}}>
+                    <span style=${{position:"absolute",left:8,top:"50%",transform:"translateY(-50%)",color:"#6B7280",fontSize:12}}>¥</span>
+                    <input type="number" value=${editAmount} onChange=${function(ev){setEditAmount(ev.target.value);}} onKeyDown=${function(ev){if(ev.key==="Enter")saveEdit();}} style=${{...inputStyle("22px"),fontSize:13,padding:"8px 8px 8px 22px"}}/>
+                  </div>
+                  <input type="text" value=${editMemo} onChange=${function(ev){setEditMemo(ev.target.value);}} onKeyDown=${function(ev){if(ev.key==="Enter")saveEdit();}} placeholder="メモ" style=${{...inputStyle("10px"),fontSize:12,padding:"8px 10px",marginBottom:8}}/>
+                  <div style=${{display:"flex",gap:6}}>
+                    <button onClick=${saveEdit} style=${{flex:1,padding:"8px 0",borderRadius:8,border:"none",background:"#FFD700",color:"#000",fontFamily:"inherit",fontWeight:700,fontSize:12,cursor:"pointer"}}>保存</button>
+                    <button onClick=${function(){setEditingId(null);}} style=${{flex:1,padding:"8px 0",borderRadius:8,border:"1px solid #1F2937",background:"transparent",color:"#6B7280",fontFamily:"inherit",fontWeight:700,fontSize:12,cursor:"pointer"}}>キャンセル</button>
+                    <button onClick=${function(){deleteEntry(e.id);setEditingId(null);}} style=${{padding:"8px 12px",borderRadius:8,border:"1px solid #EF4444",background:"transparent",color:"#EF4444",fontFamily:"inherit",fontWeight:700,fontSize:12,cursor:"pointer"}}>削除</button>
+                  </div>
+                </div>`;
+              return html`<div key=${e.id} onClick=${function(){startEdit(e);}} style=${{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 12px",background:color+"10",borderRadius:8,borderLeft:"3px solid "+color,cursor:"pointer"}}>
+                <div>
+                  <div style=${{fontSize:12,color:"#E5E7EB",fontWeight:600}}>${e.memo}${e.type==="repay"&&loan?" ("+loan.label+")":""}</div>
+                  <div style=${{fontSize:10,color:"#6B7280",marginTop:2}}>${new Date(e.date).toLocaleDateString("ja-JP")}</div>
+                </div>
+                <div style=${{fontSize:14,fontWeight:800,color:color}}>+¥${e.amount.toLocaleString()}</div>
+              </div>`;
+            })}
+          </div>
+        </div>`}
+      </div>`}
+
+      ${tab==="steps" && html`<div>
+        <div style=${{...cardStyle,padding:20,marginBottom:14}}>
+          <div style=${{fontSize:10,letterSpacing:"0.2em",color:"#6B7280",marginBottom:14}}>今日の歩数</div>
+          ${todayRecord && html`<div style=${{background:"#3B82F620",border:"1px solid #3B82F640",borderRadius:12,padding:"12px 16px",marginBottom:14}}>
+            <div style=${{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div>
+                <div style=${{fontSize:28,fontWeight:900,color:"#3B82F6"}}>${todayRecord.steps.toLocaleString()}<span style=${{fontSize:14}}>歩</span></div>
+                <div style=${{fontSize:12,color:"#6B7280",marginTop:2}}>= ¥${todayRecord.yen.toLocaleString()}</div>
+              </div>
+              <div style=${{fontSize:10,color:todayRecord.converted?"#00D4AA":"#9CA3AF",fontWeight:700}}>${todayRecord.converted?"変換済":"未変換"}</div>
+            </div>
+          </div>`}
+          <div style=${{position:"relative",marginBottom:10}}>
+            <input type="number" value=${todaySteps} onChange=${function(e){setTodaySteps(e.target.value);}} placeholder="歩数を入力" onKeyDown=${function(e){if(e.key==="Enter")recordSteps();}} style=${inputStyle("14px")}/>
+          </div>
+          ${todaySteps && html`<div style=${{fontSize:12,color:"#3B82F6",marginBottom:10,textAlign:"center"}}>${parseInt(todaySteps).toLocaleString()}歩 = ¥${Math.floor((parseInt(todaySteps)||0)/stepRate).toLocaleString()}</div>`}
+          <button onClick=${recordSteps} style=${btnStyle("#3B82F6","#3B82F680")}>歩数を記録</button>
+        </div>
+
+        ${todayRecord && !todayRecord.converted && todayRecord.yen > 0 && html`<div style=${{...cardStyle,padding:20,marginBottom:14}}>
+          <div style=${{fontSize:10,letterSpacing:"0.2em",color:"#6B7280",marginBottom:14}}>歩数を返済・積立に変換</div>
+          <div style=${{display:"flex",gap:8,marginBottom:12}}>
+            ${[{id:"repay",label:"\u{1F4B3} 返済",color:"#FF6B35"},{id:"invest",label:"\u{1F4C8} 積立",color:"#00D4AA"}].map(function(t){return html`<button key=${t.id} onClick=${function(){setConvertTarget(t.id);}} style=${{flex:1,padding:"10px 0",borderRadius:10,border:"2px solid "+(convertTarget===t.id?t.color:"#1F2937"),background:convertTarget===t.id?t.color+"20":"transparent",color:convertTarget===t.id?t.color:"#6B7280",fontFamily:"inherit",fontWeight:700,fontSize:13,cursor:"pointer"}}>${t.label}</button>`;
+            })}
+          </div>
+          ${convertTarget==="repay" && html`<div style=${{display:"flex",gap:6,marginBottom:12,flexWrap:"wrap"}}>
+            ${LOANS.map(function(l){return html`<button key=${l.id} onClick=${function(){setConvertLoan(l.id);}} style=${{padding:"6px 12px",borderRadius:8,border:"1px solid "+(convertLoan===l.id?l.color:"#1F2937"),background:convertLoan===l.id?l.color+"20":"transparent",color:convertLoan===l.id?l.color:"#6B7280",fontFamily:"inherit",fontSize:11,fontWeight:600,cursor:"pointer"}}>${l.label}</button>`;
+            })}
+          </div>`}
+          <button onClick=${convertSteps} style=${btnStyle("#8B5CF6","#8B5CF680")}>¥${todayRecord.yen.toLocaleString()}を${convertTarget==="repay"?"返済":"積立"}に変換</button>
+        </div>`}
+
+        <div style=${{...cardStyle,padding:16,marginBottom:14}}>
+          <div style=${{fontSize:10,letterSpacing:"0.2em",color:"#6B7280",marginBottom:14}}>直近7日間</div>
+          <${CanvasChart} height=${160} draw=${function(ctx,w,h){ drawBarChart(ctx,w,h,last7,["steps"],["#3B82F6"],"label"); }}/>
+        </div>
+
+        <div style=${{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:14}}>
+          ${[{label:"累計歩数",val:totalSteps.toLocaleString()+"歩",color:"#3B82F6"},{label:"累計変換額",val:"¥"+totalStepYen.toLocaleString(),color:"#8B5CF6"},{label:"記録日数",val:stepLog.length+"日",color:"#6B7280"},{label:"変換レート",val:stepRate+"歩/¥1",color:"#9CA3AF"}].map(function(s,i){return html`
+            <div key=${i} style=${{...cardStyle,padding:"12px"}}>
+              <div style=${{fontSize:10,color:"#6B7280",letterSpacing:"0.1em",marginBottom:4}}>${s.label}</div>
+              <div style=${{fontSize:16,fontWeight:800,color:s.color}}>${s.val}</div>
+            </div>`;
+          })}
+        </div>
+
+        <div style=${{...cardStyle,padding:"12px 16px"}}>
+          <div style=${{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+            <div style=${{fontSize:11,color:"#6B7280"}}>変換レート</div>
+            <div style=${{display:"flex",alignItems:"center",gap:8}}>
+              ${[5,10,20].map(function(r){return html`<button key=${r} onClick=${function(){setStepRate(r);}} style=${{padding:"4px 10px",borderRadius:6,border:"1px solid "+(stepRate===r?"#3B82F6":"#1F2937"),background:stepRate===r?"#3B82F620":"transparent",color:stepRate===r?"#3B82F6":"#6B7280",fontFamily:"inherit",fontSize:10,fontWeight:700,cursor:"pointer"}}>${r}歩/¥1</button>`;
+              })}
+            </div>
+          </div>
+          <div style=${{fontSize:10,color:"#4B5563",marginTop:6}}>
+            ${stepRate===5?"1,000歩 = ¥200（ハード）":""}${stepRate===10?"1,000歩 = ¥100（標準）":""}${stepRate===20?"1,000歩 = ¥50（イージー）":""}
+          </div>
+        </div>
+      </div>`}
+
+      </div>
+    </div>`;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(html`<${RestartLife}/>`);
+</script>
+</body>
+</html>
